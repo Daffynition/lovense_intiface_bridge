@@ -692,9 +692,25 @@ pub async fn handle_pattern(state: AppState, request: LovenseCommandRequest) -> 
     (StatusCode::OK, Json(LovenseResponse::ok_simple())).into_response()
 }
 
+/// Maps a Pattern rule `F:` letter to the feature name used by `apply_device_strength`.
+/// In pattern rules `p` means pump, unlike the `p` (position) reported by GetToys.
+pub fn pattern_feature_name(feature: &str) -> &str {
+    match feature {
+        "v" => "vibrate",
+        "r" => "rotate",
+        "p" => "pump",
+        "t" => "thrusting",
+        "f" => "fingering",
+        "s" => "suction",
+        "d" => "depth",
+        "o" => "oscillate",
+        other => other,
+    }
+}
+
 /// Resolves which features to drive for a Pattern command.
 /// If `rule_features` is empty (F: was blank), returns all features the device supports.
-/// Otherwise returns the requested features, using short-name mappings.
+/// Otherwise returns the full names of the requested features.
 fn resolve_pattern_features(
     device: &ButtplugClientDevice,
     rule_features: &[String],
@@ -706,7 +722,10 @@ fn resolve_pattern_features(
         return short_names;
     }
 
-    rule_features.to_vec()
+    rule_features
+        .iter()
+        .map(|f| pattern_feature_name(f).to_string())
+        .collect()
 }
 
 /// Parsed representation of a Pattern rule string like "V:1;F:v,r;S:500#"

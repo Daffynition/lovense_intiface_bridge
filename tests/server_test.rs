@@ -9,7 +9,9 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 
 use lovense_intiface_bridge::lovense::{GetToysData, LovenseResponse, ToyInfo};
-use lovense_intiface_bridge::server::{create_router, parse_pattern_rule, AppState};
+use lovense_intiface_bridge::server::{
+    create_router, parse_pattern_rule, pattern_feature_name, AppState,
+};
 
 #[tokio::test]
 async fn test_get_toys_empty() {
@@ -569,6 +571,18 @@ fn test_parse_pattern_rule_empty_string() {
     let rule = parse_pattern_rule("");
     assert_eq!(rule.interval_ms, 1000);
     assert!(rule.features.is_empty());
+}
+
+#[test]
+fn test_pattern_feature_letters_map_to_full_names() {
+    let names: Vec<&str> = ["v", "r", "p", "t", "f", "s", "d", "o"]
+        .into_iter()
+        .map(pattern_feature_name)
+        .collect();
+    assert_eq!(
+        names,
+        ["vibrate", "rotate", "pump", "thrusting", "fingering", "suction", "depth", "oscillate"]
+    );
 }
 
 #[test]
