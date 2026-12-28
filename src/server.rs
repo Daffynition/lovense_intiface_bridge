@@ -627,8 +627,10 @@ pub async fn handle_pattern(state: AppState, request: LovenseCommandRequest) -> 
 
     state.cancel_device_tasks(&target_toy_ids).await;
 
-    let rule = request.rule.unwrap_or_default();
-    let interval_ms = parse_pattern_rule_interval(&rule).max(100);
+    let rule = parse_pattern_rule(&request.rule.unwrap_or_default());
+    let interval_ms = rule.interval_ms;
+    let rule_features = rule.features;
+
     let strengths: Vec<f64> = request
         .strength
         .as_deref()
@@ -670,7 +672,10 @@ pub async fn handle_pattern(state: AppState, request: LovenseCommandRequest) -> 
             idx += 1;
 
             for device in &devices {
-                apply_device_strength(device, "vibrate", ratio).await;
+                let features = resolve_pattern_features(device, &rule_features);
+                for feature in &features {
+                    apply_device_strength(device, feature, ratio).await;
+                }
             }
 
             tokio::select! {
@@ -687,18 +692,94 @@ pub async fn handle_pattern(state: AppState, request: LovenseCommandRequest) -> 
     (StatusCode::OK, Json(LovenseResponse::ok_simple())).into_response()
 }
 
-fn parse_pattern_rule_interval(rule: &str) -> u64 {
+/// Maps a Pattern rule `F:` letter to the feature name used by `apply_device_strength`.
+/// In pattern rules `p` means pump, unlike the `p` (position) reported by GetToys.
+pub fn pattern_feature_name(feature: &str) -> &str {
+    match feature {
+        "v" => "vibrate",
+        "r" => "rotate",
+        "p" => "pump",
+        "t" => "thrusting",
+        "f" => "fingering",
+        "s" => "suction",
+        "d" => "depth",
+        "o" => "oscillate",
+        other => other,
+    }
+}
+
+/// Resolves which features to drive for a Pattern command.
+/// If `rule_features` is empty (F: was blank), returns all features the device supports.
+/// Otherwise returns the full names of the requested features.
+fn resolve_pattern_features(
+    device: &ButtplugClientDevice,
+    rule_features: &[String],
+) -> Vec<String> {
+    use crate::lovense::get_device_functions;
+
+    if rule_features.is_empty() {
+        let (short_names, _) = get_device_functions(device);
+        return short_names;
+    }
+
+    rule_features
+        .iter()
+        .map(|f| pattern_feature_name(f).to_string())
+        .collect()
+}
+
+/// Parsed representation of a Pattern rule string like "V:1;F:v,r;S:500#"
+#[derive(Debug, Clone)]
+pub struct PatternRule {
+    /// Target features. Empty vec means "all features the device supports".
+    pub features: Vec<String>,
+    /// Interval between strength steps in milliseconds (minimum 100).
+    pub interval_ms: u64,
+}
+
+impl Default for PatternRule {
+    fn default() -> Self {
+        Self {
+            features: Vec::new(),
+            interval_ms: 1000,
+        }
+    }
+}
+
+/// Parses a Pattern rule string like "V:1;F:v,r;S:500#".
+///
+/// - `V:1` — protocol version (currently ignored, always 1)
+/// - `F:v,r,p,t,f,s,d,o` — target features; blank means all
+/// - `S:500` — interval in ms between strength steps
+pub fn parse_pattern_rule(rule: &str) -> PatternRule {
+    let mut result = PatternRule::default();
+
     for part in rule.split(';') {
         let part = part.trim_end_matches('#').trim();
         if let Some((k, v)) = part.split_once(':') {
-            if k.eq_ignore_ascii_case("s") {
-                if let Ok(ms) = v.parse::<u64>() {
-                    return ms;
+            match k.trim().to_uppercase().as_str() {
+                "F" => {
+                    let v = v.trim();
+                    if !v.is_empty() {
+                        result.features = v
+                            .split(',')
+                            .map(|f| f.trim().to_lowercase())
+                            .filter(|f| !f.is_empty())
+                            .collect();
+                    }
+                    // empty F: means all features — leave vec empty
                 }
+                "S" => {
+                    if let Ok(ms) = v.trim().parse::<u64>() {
+                        result.interval_ms = ms.max(100);
+                    }
+                }
+                _ => {} // V: and unknown keys are ignored
             }
         }
     }
-    1000
+
+    result
 }
 
 pub async fn handle_pattern_v2(state: AppState, request: LovenseCommandRequest) -> Response {
