@@ -9,7 +9,7 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 
 use lovense_intiface_bridge::lovense::{GetToysData, LovenseResponse, ToyInfo};
-use lovense_intiface_bridge::server::{create_router, AppState};
+use lovense_intiface_bridge::server::{create_router, parse_pattern_rule, AppState};
 
 #[tokio::test]
 async fn test_get_toys_empty() {
@@ -521,4 +521,59 @@ async fn test_https_connection_tracking() {
     tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
 
     server_handle.abort();
+}
+
+#[test]
+fn test_parse_pattern_rule_full() {
+    let rule = parse_pattern_rule("V:1;F:v,r,p;S:500#");
+    assert_eq!(rule.interval_ms, 500);
+    assert_eq!(rule.features, vec!["v", "r", "p"]);
+}
+
+#[test]
+fn test_parse_pattern_rule_blank_features() {
+    let rule = parse_pattern_rule("V:1;F:;S:1000#");
+    assert_eq!(rule.interval_ms, 1000);
+    assert!(rule.features.is_empty(), "blank F: should mean all features");
+}
+
+#[test]
+fn test_parse_pattern_rule_single_feature() {
+    let rule = parse_pattern_rule("V:1;F:v;S:100#");
+    assert_eq!(rule.interval_ms, 100);
+    assert_eq!(rule.features, vec!["v"]);
+}
+
+#[test]
+fn test_parse_pattern_rule_all_features() {
+    let rule = parse_pattern_rule("V:1;F:v,r,p,t,f,s,d,o;S:200#");
+    assert_eq!(rule.interval_ms, 200);
+    assert_eq!(rule.features, vec!["v", "r", "p", "t", "f", "s", "d", "o"]);
+}
+
+#[test]
+fn test_parse_pattern_rule_minimum_interval() {
+    let rule = parse_pattern_rule("V:1;F:v;S:50#");
+    assert_eq!(rule.interval_ms, 100, "interval below 100 should be clamped to 100");
+}
+
+#[test]
+fn test_parse_pattern_rule_no_trailing_hash() {
+    let rule = parse_pattern_rule("V:1;F:v;S:300");
+    assert_eq!(rule.interval_ms, 300);
+    assert_eq!(rule.features, vec!["v"]);
+}
+
+#[test]
+fn test_parse_pattern_rule_empty_string() {
+    let rule = parse_pattern_rule("");
+    assert_eq!(rule.interval_ms, 1000);
+    assert!(rule.features.is_empty());
+}
+
+#[test]
+fn test_parse_pattern_rule_missing_fields() {
+    let rule = parse_pattern_rule("S:250#");
+    assert_eq!(rule.interval_ms, 250);
+    assert!(rule.features.is_empty());
 }
